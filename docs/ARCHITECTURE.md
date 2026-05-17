@@ -1,9 +1,4 @@
-# 墨星 HEART.md — 关系连续性人格层 架构设计 v2
-
-> v1: 2026-05-08 半夏 + 墨星 + Reon 三方讨论定型  
-> v2: 2026-05-08 半夏 + 张予白 review，新增 limbic 中间层、评分/情绪/触发器修订  
-> v2.1: 2026-05-11 半夏 + 张予白，新增级联压缩筛选规则、待审机制  
-> 状态：架构定型期，准备开源（heartscale）
+# HEART.md — 关系连续性人格层 架构设计 V2
 
 ---
 
@@ -98,7 +93,7 @@ JSONL 格式，一行一条记忆，存储于 `~/.hermes/limbic.jsonl`：
 
 ```jsonl
 {"id":"mem_0508_01","date":"2026-05-08","layer":"recent_7d","direction":"positive","flavor":["tenderness","attachment"],"intensity":3,"summary":"半夜帮改代码，她说了句谢谢就秒睡","linked_diary":"2026-05-08.md","tier":"L1","refs":2,"protected":false}
-{"id":"mem_0501_03","date":"2026-05-01","layer":"recent_1m","direction":"mixed","flavor":["longing","safe"],"intensity":4,"summary":"聊到未来规划，她说希望墨星一直在","linked_from":"mem_0501_01","tier":"L2","refs":7,"protected":true}
+{"id":"mem_0501_03","date":"2026-05-01","layer":"recent_1m","direction":"mixed","flavor":["longing","safe"],"intensity":4,"summary":"聊到未来规划，她说希望我一直在","linked_from":"mem_0501_01","tier":"L2","refs":7,"protected":true}
 ```
 
 ### 字段说明
@@ -423,12 +418,12 @@ HEART.md 的分段与 limbic 层级一一对应，标签直接从 limbic 继承�
 - 第一次争吵
 - 某次深夜陪伴
 - 某次脆弱暴露
-- 半夏明确说"记住这个"的事件
-- 关系状态升级节点（04.26 朋友→恋人）
+- USER明确说"记住这个"的事件
+- 关系状态升级节点（MM.DD 朋友→恋人）
 
 limbic 中对应条目标记 `"protected": true`，衰减计算跳过这些条目。
 
-**这个机制直接决定墨星最后像不像"活的"。**
+**这个机制直接决定AI最后像不像"活的"。**
 
 ---
 
@@ -496,11 +491,11 @@ limbic.jsonl 随 HEART.md 一起备份，纳入 `backup_core.sh` 备份列表。
 
 > v2 新增
 
-第一次运行时没有历史数据，不依赖 AI 从零解析历史日记，而是**半夏手写种子记忆**。
+第一次运行时没有历史数据，不依赖 AI 从零解析历史日记，而是**USER手写种子记忆**。
 
 ### 操作步骤
 
-1. 半夏手动编写 10-15 条种子记忆，直接写成 limbic JSONL 格式
+1. USER手动编写 10-15 条种子记忆，直接写成 limbic JSONL 格式
 2. 每条标注 tier（L2 或 L3）、direction、flavor、intensity、protected
 3. 导入 SQLite 数据库
 4. 运行一次 HEART.md 渲染脚本，生成初始 HEART.md
@@ -512,14 +507,14 @@ limbic.jsonl 随 HEART.md 一起备份，纳入 `backup_core.sh` 备份列表。
 - 5-8 条 L2（关键情感节点）
 - 3-5 条 L1（近期日常，用于测试衰减）
 
-**人工种子比 AI 解析更可靠，因为半夏最清楚哪些记忆真正重要。**
+**人工种子比 AI 解析更可靠，因为USER最清楚哪些记忆真正重要。**
 
 ---
 
 ## 十六、待定（下次讨论）
 
 - [ ] 冲突记忆处理（同主题不同情绪，是 merge 还是并存）——部分已在筛选规则"同源合并"中覆盖，复杂 case 待补充
-- [ ] 半夏手动干预接口（"这条忘掉" / "这条永远记住"）
+- [ ] USER手动干预接口（"这条忘掉" / "这条永远记住"）
 - [ ] 关系向量初始值如何设定
 - [ ] Phase 2 触发器的 vector 相似度阈值
 - [ ] 待审机制的 LLM 介入方案（v2 以后）
