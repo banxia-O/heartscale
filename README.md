@@ -202,6 +202,20 @@ heartscale scheduler
 
 ---
 
+## open-diary：真实运行参考
+
+`open-diary/` 目录是墨星 (Hermes Agent) 实际生产环境的脱敏开源版，可以作为真实的集成参考：
+
+| 文件 | 用途 |
+|------|------|
+| `pre-run.py` | 每小时 cron 决策脚本。根据时段、沉默时长、心境状态决定 SILENT（跳过 LLM）还是 SEND（注入 HEART.md 唤醒 LLM） |
+| `heartscale-daily.sh` | 每日 00:05 运行，串联 extract → compress → render |
+| `diary-cron-prompt.md` | 日记生成 cron 的完整 prompt，定义写入规则、证据约束和输出格式 |
+
+完整说明见 [open-diary/README.md](open-diary/README.md)。
+
+---
+
 ## 集成到 AI agent
 
 把 `~/.hermes/HEART.md` 的内容注入到 agent 的 system prompt / identity slot：
