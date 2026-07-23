@@ -9,12 +9,13 @@ Three schedule tiers (architecture section 11):
 
 from __future__ import annotations
 
-from datetime import date as _date
+from datetime import date as _date, timedelta
 from pathlib import Path
 from typing import Optional
 
 from heartscale.config import Config
 from heartscale.db import Database
+from heartscale.diary_paths import parse_target_date
 from heartscale.extract import extract_diary, _parse_date_from_filename
 from heartscale.limbic import LimbicCompressor
 from heartscale.providers.base import JudgeProvider
@@ -95,13 +96,18 @@ def _extract_recent_diaries(
 ) -> int:
     """Find and extract diary files not yet processed.
 
-    Looks for files in config.diary.dir whose date is within the last
-    `days_back` days and which have no memories linked to them yet.
+    Recursively looks under config.diary.dir for files whose date is within
+    the last `days_back` days and which have no memories linked to them yet.
     Returns count of memories extracted.
     """
     diary_dir = config.diary.dir
     if not diary_dir.exists():
         return 0
+    if days_back < 0:
+        raise ValueError("days_back must be zero or greater")
+
+    today_date = parse_target_date(today)
+    window_start = today_date - timedelta(days=days_back)
 
     # Collect all existing linked_diary values to detect already-processed files
     processed: set[str] = {
@@ -110,15 +116,26 @@ def _extract_recent_diaries(
     }
 
     total = 0
+    candidates: set[Path] = set()
     for ext in config.diary.extensions:
-        for path in sorted(diary_dir.glob(f"*{ext}")):
-            if path.name in processed:
-                continue
-            date_str = _parse_date_from_filename(path.name)
-            if date_str is None or date_str > today:
-                continue  # future files or undated files — skip
-            memories = extract_diary(path, db, judge, config, diary_date=date_str)
-            total += len(memories)
+        candidates.update(diary_dir.rglob(f"*{ext}"))
+
+    for path in sorted(candidates):
+        if path.name in processed:
+            continue
+        date_str = _parse_date_from_filename(path.name)
+        if date_str is None:
+            continue
+        try:
+            diary_date = parse_target_date(date_str)
+        except ValueError:
+            continue
+        if diary_date < window_start or diary_date > today_date:
+            continue
+
+        memories = extract_diary(path, db, judge, config, diary_date=date_str)
+        total += len(memories)
+        processed.add(path.name)
 
     return total
 
