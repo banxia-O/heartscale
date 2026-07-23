@@ -170,6 +170,16 @@ class TestRenderSection:
         assert "intensity" in system_prompt
         assert "flavor" in system_prompt
 
+    def test_zh_prompt_avoids_time_of_day_anchors(self, db, cfg):
+        db.upsert_memory(_mem("m1", "recent_1m"))
+        judge = _make_judge("内容")
+        _render_section("recent_1m", db, judge, cfg)
+
+        system_prompt = judge.ask.call_args.kwargs["system"]
+        assert "跨会话" in system_prompt
+        for time_word in ("早上", "中午", "晚上", "凌晨", "今晚"):
+            assert time_word in system_prompt
+
     def test_en_prompt_used_when_language_en(self, db, cfg):
         cfg.language = "en"
         db.upsert_memory(_mem("m1", "recent_7d"))
