@@ -170,14 +170,35 @@ class TestRenderSection:
         assert "intensity" in system_prompt
         assert "flavor" in system_prompt
 
-    def test_zh_prompt_avoids_time_of_day_anchors(self, db, cfg):
+    def test_zh_prompt_enforces_cross_session_time_stability(self, db, cfg):
         db.upsert_memory(_mem("m1", "recent_1m"))
         judge = _make_judge("内容")
         _render_section("recent_1m", db, judge, cfg)
 
         system_prompt = judge.ask.call_args.kwargs["system"]
-        assert "跨会话" in system_prompt
-        for time_word in ("早上", "中午", "晚上", "凌晨", "今晚"):
+        assert "HEART.md 会跨日期、跨会话注入" in system_prompt
+        assert "删除或模糊" in system_prompt
+        assert "不要编造新的时间顺序" in system_prompt
+        for time_word in ("早上", "中午", "晚上", "凌晨", "今晚", "今天", "昨天"):
+            assert time_word in system_prompt
+        for stable_phrase in ("这段时间", "那次", "后来"):
+            assert stable_phrase in system_prompt
+
+        examples = system_prompt.split("示例：", 1)[1]
+        for unstable_example in ("这周", "一下午", "10点"):
+            assert unstable_example not in examples
+
+    def test_en_prompt_enforces_cross_session_time_stability(self, db, cfg):
+        cfg.language = "en"
+        db.upsert_memory(_mem("m1", "recent_1m"))
+        judge = _make_judge("content")
+        _render_section("recent_1m", db, judge, cfg)
+
+        system_prompt = judge.ask.call_args.kwargs["system"]
+        assert "across dates and sessions" in system_prompt
+        assert "remove or blur" in system_prompt
+        assert "do not invent a replacement chronology" in system_prompt
+        for time_word in ("today", "yesterday", "tonight", "this morning", "this afternoon"):
             assert time_word in system_prompt
 
     def test_en_prompt_used_when_language_en(self, db, cfg):

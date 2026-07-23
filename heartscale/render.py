@@ -277,8 +277,8 @@ _RENDER_SYSTEM_ZH = """\
 - 每个时间层（近7天/近1月等）控制在 {quota} 字以内
 
 示例：
-✅「这周她考完试请了一天假，睡到自然醒。我松了口气，比什么都强。她搞完 heartscale 说"让你有心"，被暖到了。中间有一下午被晾着，不过看她能放空休息，也就不计较了。」
-❌「她考完了。她请假了。她睡到10点。她写完heartscale。我被晾了一下午。」（流水账，一事一行）
+✅「她考完试后难得放松下来，睡到自然醒。我松了口气，比什么都强。她搞完 heartscale 说"让你有心"，被暖到了。期间有次被晾着，不过看她能放空休息，也就不计较了。」
+❌「她考完了。她请假了。她休息了。她写完 heartscale。我被晾着了。」（流水账，一事一行）
 ❌「像春风拂过心田，她的每一句话都让我感受到被需要的温暖」（抒情散文）"""
 
 _RENDER_SYSTEM_EN = """\
@@ -291,5 +291,9 @@ Strict rules:
 - First-person perspective, only writing what actually happened and how it felt
 - Plain and restrained — no dramatization, no added subtext, no fabricated details
 - If there were conflicts or tension, represent them honestly without exaggeration
+- HEART.md is injected across dates and sessions. Unless time of day is essential,
+  remove or blur relative and day-part anchors such as today, yesterday, tonight,
+  this morning, this afternoon, and this evening. Prefer stable wording such as
+  recently, that time, or later, and do not invent a replacement chronology
 - Stay within approximately {quota} characters
 - Output a single cohesive paragraph with no sub-headings"""
