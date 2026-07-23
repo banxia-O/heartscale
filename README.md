@@ -145,14 +145,30 @@ heartscale seed --vector my_vector.json
 
 ### 每天：处理今天的日记
 
-把日记文件命名为 `YYYY-MM-DD.md`（如 `2026-05-11.md`），放到你配置的 `diary.dir` 文件夹里。
+`diary.dir` 是长期不变的日记根目录。日记按目标日期进入动态年月子目录，
+目录名使用两位年份和不补零的月份，文件名保持完整日期：
+
+```text
+归澜26年12月日记/2026-12-31.md
+归澜27年1月日记/2027-01-01.md
+```
+
+写入程序或 LLM cron 不要自行拼接目录。先调用纯路径命令获取唯一目标；
+`--ensure-dir` 会幂等创建缺失的年月目录，但不会创建或覆盖日记文件：
 
 ```bash
-# 抽取情感事件（会自动找今天的日记）
+heartscale --config config.yaml diary-path --date 2027-01-01 --ensure-dir
+```
+
+命令 stdout 只包含绝对文件路径，不会打开数据库或调用模型。省略 `--date`
+时，目标日期按 `Asia/Shanghai` 计算。
+
+```bash
+# 递归扫描根目录及年月子目录，抽取日期窗口内的新日记
 heartscale extract
 
 # 或者指定文件
-heartscale extract --diary ~/Documents/diary/2026-05-11.md
+heartscale extract --diary ~/Documents/diary/归澜26年5月日记/2026-05-11.md
 ```
 
 ### 每周：压缩 + 更新心境
@@ -231,7 +247,7 @@ system_prompt = soul_md + "\n\n" + heart_md
 
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
-| `diary.dir` | `~/Documents/diary` | 日记文件夹 |
+| `diary.dir` | `~/Documents/diary` | 稳定日记根目录；年月子目录按目标日期自动生成 |
 | `diary.extensions` | `[".md", ".txt"]` | 识别的文件类型 |
 | `language` | `zh` | 渲染语言，`zh` 或 `en` |
 | `output.heart_md` | `~/.hermes/HEART.md` | 心境文件输出路径 |

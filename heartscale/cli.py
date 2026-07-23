@@ -7,6 +7,7 @@ Commands:
   heartscale extract   — extract emotions from diary file(s)
   heartscale compress  — run cascade compression (daily / weekly / monthly)
   heartscale render    — render HEART.md from current memories
+  heartscale diary-path — resolve the date-based diary path
   heartscale scheduler — start the automatic scheduler (runs forever)
 """
 
@@ -20,6 +21,7 @@ from typing import Optional
 import click
 
 from heartscale.config import Config
+from heartscale.diary_paths import resolve_diary_path, shanghai_today
 from heartscale.extract import extract_diary
 from heartscale.render import render_heart_md
 
@@ -40,6 +42,43 @@ def main(ctx: click.Context, config_path: str) -> None:
     """heartscale — human-like emotional memory for AI agents."""
     ctx.ensure_object(dict)
     ctx.obj["config_path"] = config_path
+
+
+# ---------------------------------------------------------------------------
+# diary-path
+# ---------------------------------------------------------------------------
+
+@main.command("diary-path")
+@click.option(
+    "--date",
+    "date_value",
+    default=None,
+    help="Target diary date (YYYY-MM-DD). Defaults to today in Asia/Shanghai.",
+)
+@click.option(
+    "--ensure-dir",
+    is_flag=True,
+    default=False,
+    help="Create the target month directory if it is missing.",
+)
+@click.pass_context
+def diary_path_cmd(
+    ctx: click.Context,
+    date_value: Optional[str],
+    ensure_dir: bool,
+) -> None:
+    """Print the absolute diary file path and perform no other work."""
+    config = _load_config(ctx)
+    target_date = shanghai_today() if date_value is None else date_value
+    try:
+        path = resolve_diary_path(
+            config.diary.dir,
+            target_date,
+            ensure_dir=ensure_dir,
+        )
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--date") from exc
+    click.echo(str(path))
 
 
 # ---------------------------------------------------------------------------

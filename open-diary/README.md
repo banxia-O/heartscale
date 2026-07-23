@@ -17,13 +17,27 @@ cron-mood (@hourly)
   │  pre-run.py → 决策 SILENT/SEND
   │
 cron-日记 (59 23 * * *)
-  │  LLM → session_search(今日对话) → 自检 → 写入 Obsidian
+  │  LLM → session_search(今日对话) → 自检
+  │      → heartscale diary-path --date YYYY-MM-DD --ensure-dir
+  │      → 写入命令返回的唯一绝对路径
   │
 heartscale-daily (5 0 * * *)
   │  heartscale-daily.sh → extract → compress → render HEART.md
   │
 Syncthing → 手机 Obsidian
 ```
+
+`config.yaml` 中的 `diary.dir` 始终指向稳定的日记根目录。年月子目录由
+HeartScale 根据目标日期确定并幂等创建，LLM 不猜年份、月份，也不自行拼接路径。
+跨年时会自然得到：
+
+```text
+归澜26年12月日记/2026-12-31.md
+归澜27年1月日记/2027-01-01.md
+```
+
+后续抽取会递归扫描根目录，因此年月子目录中的新日记和仍留在根目录的旧日记
+都能被发现，无需迁移历史文件。
 
 ## 使用前提
 

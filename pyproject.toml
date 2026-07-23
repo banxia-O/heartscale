@@ -16,6 +16,7 @@ dependencies = [
     "python-dateutil>=2.9",
     "schedule>=1.2",         # Lightweight cron scheduler
     "click>=8.1",            # CLI entry points
+    "tzdata>=2024.1",        # IANA timezone data for zoneinfo (required on Windows)
 ]
 
 [project.optional-dependencies]
