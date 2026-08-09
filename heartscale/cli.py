@@ -14,6 +14,8 @@ Commands:
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -30,6 +32,32 @@ from heartscale.render import render_heart_md
 # Root group
 # ---------------------------------------------------------------------------
 
+_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_INLINE_COMMENT = re.compile(r"\s+#.*$")
+
+
+def _load_env_file(path: Path) -> None:
+    """Load simple dotenv assignments without evaluating shell syntax."""
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not _ENV_KEY.fullmatch(key):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        else:
+            value = _INLINE_COMMENT.sub("", value).rstrip()
+        os.environ.setdefault(key, value)
+
+
 @click.group()
 @click.option(
     "--config", "config_path",
@@ -37,9 +65,21 @@ from heartscale.render import render_heart_md
     show_default=True,
     help="Path to your config.yaml file.",
 )
+@click.option(
+    "--env-file",
+    type=click.Path(exists=True, dir_okay=False, readable=True, path_type=Path),
+    default=None,
+    help="Load environment variables from a file without executing it as shell code.",
+)
 @click.pass_context
-def main(ctx: click.Context, config_path: str) -> None:
+def main(
+    ctx: click.Context,
+    config_path: str,
+    env_file: Optional[Path],
+) -> None:
     """heartscale — human-like emotional memory for AI agents."""
+    if env_file is not None:
+        _load_env_file(env_file)
     ctx.ensure_object(dict)
     ctx.obj["config_path"] = config_path
 

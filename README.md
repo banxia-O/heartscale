@@ -71,18 +71,28 @@ judge:
 
 ### 第 2 步：设置 API Key
 
+临时运行可以直接导出环境变量：
+
 ```bash
 export HEARTSCALE_EMBEDDING_KEY=你的_embedding_api_key
 export HEARTSCALE_JUDGE_KEY=你的_llm_api_key
 ```
 
-建议把这两行加到 `~/.bashrc` 或 `~/.zshrc`，这样每次开终端自动生效：
+自动任务更适合写入仅当前用户可读的 `.env` 文件：
+
+```dotenv
+HEARTSCALE_EMBEDDING_KEY=你的_embedding_api_key
+HEARTSCALE_JUDGE_KEY=你的_llm_api_key
+```
+
+然后用 `--env-file` 安全加载：
 
 ```bash
-echo 'export HEARTSCALE_EMBEDDING_KEY=你的key' >> ~/.bashrc
-echo 'export HEARTSCALE_JUDGE_KEY=你的key' >> ~/.bashrc
-source ~/.bashrc
+chmod 600 ~/.config/heartscale.env
+heartscale --env-file ~/.config/heartscale.env --config config.yaml render
 ```
+
+不要在自动任务里直接 `source` 一个混合用途的 `.env`。HeartScale 会把赋值当数据解析，带空格或 Shell 语法的值不会被执行；已存在的环境变量优先，不会被文件覆盖。
 
 ### 第 3 步：导入种子记忆，跑第一次
 

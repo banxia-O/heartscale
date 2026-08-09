@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import ANY, MagicMock, patch
 
@@ -62,6 +63,72 @@ schedule:
 def _set_keys(monkeypatch):
     monkeypatch.setenv("TEST_EMBED_KEY", "sk-fake")
     monkeypatch.setenv("TEST_JUDGE_KEY", "sk-fake")
+
+
+# ---------------------------------------------------------------------------
+# root options
+# ---------------------------------------------------------------------------
+
+class TestEnvFileOption:
+    def test_loads_unquoted_values_with_spaces_without_executing_shell(
+        self, runner, config_file, tmp_path, monkeypatch
+    ):
+        cfg_path, _ = config_file
+        marker = tmp_path / "must-not-exist"
+        env_file = tmp_path / ".env"
+        env_file.write_text(
+            "TEST_JUDGE_KEY=value with spaces\n"
+            "TEST_EMBED_KEY=embedding value\n"
+            f"UNTRUSTED=$(touch {marker})\n",
+            encoding="utf-8",
+        )
+        monkeypatch.delenv("TEST_JUDGE_KEY", raising=False)
+        monkeypatch.delenv("TEST_EMBED_KEY", raising=False)
+        monkeypatch.delenv("UNTRUSTED", raising=False)
+
+        result = runner.invoke(
+            main,
+            ["--env-file", str(env_file), "--config", str(cfg_path),
+             "diary-path", "--date", "2027-01-01"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert os.environ["TEST_JUDGE_KEY"] == "value with spaces"
+        assert os.environ["TEST_EMBED_KEY"] == "embedding value"
+        assert os.environ["UNTRUSTED"] == f"$(touch {marker})"
+        assert not marker.exists()
+
+    def test_does_not_override_existing_environment(
+        self, runner, config_file, tmp_path, monkeypatch
+    ):
+        cfg_path, _ = config_file
+        env_file = tmp_path / ".env"
+        env_file.write_text("TEST_JUDGE_KEY=from file\n", encoding="utf-8")
+        monkeypatch.setenv("TEST_JUDGE_KEY", "already set")
+
+        result = runner.invoke(
+            main,
+            ["--env-file", str(env_file), "--config", str(cfg_path),
+             "diary-path", "--date", "2027-01-01"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert os.environ["TEST_JUDGE_KEY"] == "already set"
+
+    def test_missing_env_file_fails_before_command_runs(
+        self, runner, config_file, tmp_path
+    ):
+        cfg_path, _ = config_file
+        missing = tmp_path / "missing.env"
+
+        result = runner.invoke(
+            main,
+            ["--env-file", str(missing), "--config", str(cfg_path),
+             "diary-path", "--date", "2027-01-01"],
+        )
+
+        assert result.exit_code != 0
+        assert "does not exist" in result.output
 
 
 # ---------------------------------------------------------------------------
