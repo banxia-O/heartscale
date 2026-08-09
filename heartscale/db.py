@@ -18,6 +18,7 @@ try:
     import sqlite_vec  # type: ignore
     _HAS_VEC = True
 except ImportError:
+    sqlite_vec = None  # type: ignore[assignment]
     _HAS_VEC = False
 
 from heartscale.models import Memory, RelationshipVector, _now
@@ -94,8 +95,14 @@ class Database:
 
     def _init_schema(self, embedding_dim: int) -> None:
         self._conn.executescript(_DDL)
-        if _HAS_VEC:
-            sqlite_vec.load(self._conn)
+        if _HAS_VEC and sqlite_vec is not None:
+            # Keep SQLite extension loading enabled only for the trusted
+            # sqlite-vec load call, then fail closed again immediately.
+            self._conn.enable_load_extension(True)
+            try:
+                sqlite_vec.load(self._conn)
+            finally:
+                self._conn.enable_load_extension(False)
             self._conn.executescript(_VEC_DDL.format(dim=embedding_dim))
         self._conn.commit()
 

@@ -210,7 +210,7 @@ class TestRenderSection:
         system_prompt = judge.ask.call_args.kwargs["system"]
         assert "English" in system_prompt or "natural language" in system_prompt.lower()
 
-    def test_relationship_section_renders_vector(self, db, cfg):
+    def test_relationship_section_renders_natural_language_only(self, db, cfg):
         rv = RelationshipVector(closeness=0.8, trust=0.9,
                                 dependency=0.5, tension=0.1, missing=0.6)
         db.upsert_relationship_vector(rv)
@@ -218,9 +218,9 @@ class TestRenderSection:
 
         result = _render_section("relationship", db, judge, cfg)
 
-        assert "0.80" in result   # closeness
-        assert "0.90" in result   # trust
         assert "最近感觉很亲密" in result
+        assert "0.80" not in result
+        assert "0.90" not in result
 
 
 # ---------------------------------------------------------------------------

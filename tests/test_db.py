@@ -1,9 +1,11 @@
 """Tests for the database layer."""
 
 from pathlib import Path
+from unittest.mock import MagicMock, call
 
 import pytest
 
+import heartscale.db as db_module
 from heartscale.db import Database
 from heartscale.models import Memory, RelationshipVector
 
@@ -48,6 +50,35 @@ def test_db_creates_schema(db):
     assert "memories" in tables
     assert "relationship_vector" in tables
     assert "triggers" in tables
+
+
+def test_sqlite_vec_loading_temporarily_enables_extensions(monkeypatch):
+    connection = MagicMock()
+    loader = MagicMock()
+    monkeypatch.setattr(db_module, "_HAS_VEC", True)
+    monkeypatch.setattr(db_module, "sqlite_vec", loader)
+    database = Database.__new__(Database)
+    database._conn = connection
+
+    database._init_schema(8)
+
+    loader.load.assert_called_once_with(connection)
+    assert connection.enable_load_extension.call_args_list == [call(True), call(False)]
+
+
+def test_sqlite_vec_loading_disables_extensions_after_failure(monkeypatch):
+    connection = MagicMock()
+    loader = MagicMock()
+    loader.load.side_effect = RuntimeError("load failed")
+    monkeypatch.setattr(db_module, "_HAS_VEC", True)
+    monkeypatch.setattr(db_module, "sqlite_vec", loader)
+    database = Database.__new__(Database)
+    database._conn = connection
+
+    with pytest.raises(RuntimeError, match="load failed"):
+        database._init_schema(8)
+
+    assert connection.enable_load_extension.call_args_list == [call(True), call(False)]
 
 
 # ---------------------------------------------------------------------------

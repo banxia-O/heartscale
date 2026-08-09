@@ -163,7 +163,8 @@ def _render_relationship(db: Database, judge: JudgeProvider, config: Config) -> 
         user = f"Relationship vector: {vec_str}"
 
     mood_line = judge.ask(system=system, user=user).strip()
-    return f"{vec_str}\n\n{mood_line}"
+    # HEART.md is identity context: keep diagnostic vectors in the DB layer.
+    return mood_line
 
 
 # ---------------------------------------------------------------------------
