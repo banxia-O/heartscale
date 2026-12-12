@@ -8,11 +8,13 @@ from datetime import datetime, timezone
 from typing import Optional
 
 VALID_LAYERS = {"recent_7d", "recent_1m", "recent_2m", "month_label", "early"}
-VALID_DIRECTIONS = {"positive", "negative", "mixed"}
+VALID_DIRECTIONS = {"positive", "negative", "mixed", "neutral"}
 VALID_TIERS = {"L1", "L2", "L3"}
 VALID_FLAVORS = {
     "attachment", "tenderness", "guilt", "anxiety",
     "longing", "pride", "safe", "bittersweet", "conflict", "rupture",
+    "joy", "sadness", "disappointment", "relief", "calm", "curiosity",
+    "anger", "frustration", "jealousy", "hope", "surprise", "gratitude", "loneliness",
 }
 
 
@@ -21,7 +23,7 @@ class Memory:
     id: str                          # mem_MMDD_NN
     date: str                        # YYYY-MM-DD
     layer: str                       # recent_7d / recent_1m / recent_2m / month_label / early
-    direction: str                   # positive / negative / mixed
+    direction: str                   # positive / negative / mixed / neutral
     flavor: list[str]                # subset of VALID_FLAVORS
     intensity: int                   # 1–5
     summary: str                     # one-line summary, no metadata
@@ -35,6 +37,7 @@ class Memory:
     compression_score: float = 0.0
     created_at: str = field(default_factory=lambda: _now())
     updated_at: str = field(default_factory=lambda: _now())
+    importance: Optional[int] = None  # 1–5; unassessed for legacy entries
 
     # ------------------------------------------------------------------ #
     # Serialisation                                                        #
@@ -54,6 +57,8 @@ class Memory:
             "refs": self.refs,
             "protected": self.protected,
         }
+        if self.importance is not None:
+            d["importance"] = self.importance
         if self.pending_review:
             d["pending_review"] = True
         if self.linked_diary is not None:
@@ -71,6 +76,7 @@ class Memory:
             direction=d["direction"],
             flavor=d.get("flavor", []),
             intensity=int(d["intensity"]),
+            importance=d.get("importance"),
             summary=d["summary"],
             tier=d["tier"],
             refs=int(d.get("refs", 0)),

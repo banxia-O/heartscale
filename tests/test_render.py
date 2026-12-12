@@ -214,9 +214,10 @@ class TestRenderSection:
         rv = RelationshipVector(closeness=0.8, trust=0.9,
                                 dependency=0.5, tension=0.1, missing=0.6)
         db.upsert_relationship_vector(rv)
+        db.upsert_memory(_mem("event", "recent_7d"))
         judge = _make_judge("最近感觉很亲密")
 
-        result = _render_section("relationship", db, judge, cfg)
+        result = _render_section("relationship", db, judge, cfg, as_of=TODAY)
 
         assert "最近感觉很亲密" in result
         assert "0.80" not in result
@@ -268,7 +269,7 @@ class TestRenderHeartMd:
         db.upsert_memory(_mem("m1", "recent_7d"))
         judge = _make_judge("渲染内容")
 
-        render_heart_md(db, judge, cfg)
+        render_heart_md(db, judge, cfg, as_of=TODAY)
 
         assert cfg.output.heart_md.exists()
 
@@ -302,7 +303,7 @@ class TestRenderHeartMd:
         judge = MagicMock()
         judge.ask.side_effect = counting_ask
 
-        render_heart_md(db, judge, cfg)
+        render_heart_md(db, judge, cfg, as_of=TODAY)
         # Should have called LLM for recent_7d + relationship (at minimum)
         assert call_count >= 1
 
@@ -313,7 +314,7 @@ class TestRenderHeartMd:
         db.upsert_memory(_mem("m1", "recent_7d"))
         judge = _make_judge("new content")
 
-        render_heart_md(db, judge, cfg)
+        render_heart_md(db, judge, cfg, as_of=TODAY)
 
         backups = list(cfg.output.backup_dir.glob("HEART.md.bak.*"))
         assert len(backups) == 1
@@ -322,7 +323,7 @@ class TestRenderHeartMd:
         db.upsert_memory(_mem("m1", "recent_7d"))
         judge = _make_judge("一段干净的自然语言，没有任何元数据")
 
-        content = render_heart_md(db, judge, cfg)
+        content = render_heart_md(db, judge, cfg, as_of=TODAY)
 
         for forbidden in ("intensity:", "flavor:", "direction:", "tier:", "refs:"):
             assert forbidden not in content
@@ -331,7 +332,7 @@ class TestRenderHeartMd:
         db.upsert_memory(_mem("m1", "recent_7d"))
         judge = _make_judge("渲染结果")
 
-        result = render_heart_md(db, judge, cfg)
+        result = render_heart_md(db, judge, cfg, as_of=TODAY)
         assert isinstance(result, str)
         assert len(result) > 0
 
@@ -367,7 +368,49 @@ class TestRenderHeartMd:
         cfg.output.heart_md.write_text("old", encoding="utf-8")
         db.upsert_memory(_mem("m1", "recent_7d"))
         judge = _make_judge("new")
-        render_heart_md(db, judge, cfg)
+        render_heart_md(db, judge, cfg, as_of=TODAY)
 
         backups = list(cfg.output.backup_dir.glob("HEART.md.bak.*"))
         assert len(backups) == 2
+
+
+def test_mood_uses_events_not_lifetime_counters(db, cfg):
+    recent = _mem("a", "recent_7d")
+    recent.summary = "修复后松了口气。"
+    db.upsert_memory(recent)
+    judge = _make_judge("松了口气。")
+    _render_section("relationship", db, judge, cfg, as_of=TODAY)
+    prompt = judge.ask.call_args.kwargs["user"]
+    assert recent.summary in prompt and "tension" not in prompt
+
+
+def test_overlong_prose_ends_on_complete_sentence(db, cfg):
+    db.upsert_memory(_mem("a", "recent_7d"))
+    result = _render_section("recent_7d", db, _make_judge("开心。" * 500), cfg)
+    assert 0 < len(result) <= 600 and result.endswith("。")
+
+
+def test_daily_refresh_and_export_after_sliding(db, cfg, tmp_path):
+    from heartscale.scheduler import run_daily
+    cfg.output.limbic_jsonl = tmp_path / "out.jsonl"
+    cfg.diary.dir = tmp_path / "empty"
+    db.upsert_memory(_mem("a", "recent_7d", "2026-05-01"))
+    db.upsert_memory(_mem("b", "recent_7d"))
+    db.upsert_memory(_mem("c", "archive"))
+    result = run_daily(cfg, db, _make_judge(), TODAY)
+    assert "relationship" in result["rendered"]
+    rows = [json.loads(l) for l in cfg.output.limbic_jsonl.read_text().splitlines()]
+    assert {r["id"]: r["layer"] for r in rows} == {"a": "recent_1m", "b": "recent_7d"}
+
+def test_mood_uses_dated_recent_evidence_not_old_protected_or_future(db, cfg):
+    for date in ["2026-04-01", "2026-05-10", TODAY, "2026-05-12"]:
+        m = _mem(date, "recent_7d", date)
+        m.protected = True
+        m.summary = "event-" + date
+        db.upsert_memory(m)
+    judge = _make_judge()
+    render_heart_md(db, judge, cfg, sections=["relationship"], as_of=TODAY)
+    prompt = judge.ask.call_args.kwargs
+    assert "2026-04-01" not in prompt["user"] and "2026-05-12" not in prompt["user"]
+    assert prompt["user"].index("2026-05-10") < prompt["user"].index(TODAY)
+    assert "共存" in prompt["system"] and "不强求" in prompt["system"]

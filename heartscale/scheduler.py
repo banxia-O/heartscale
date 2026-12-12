@@ -4,7 +4,7 @@ Three schedule tiers (architecture section 11):
 
   daily   00:05  → extract new diary → compress daily → render recent sections
   weekly  Sunday → decay + L2 promotion + compress weekly → render mid sections
-  monthly 1st    → compress monthly + cleanup → render all sections
+  monthly 1st    → archive expired entries → render affected sections
 """
 
 from __future__ import annotations
@@ -45,8 +45,10 @@ def run_daily(config: Config, db: Database, judge: JudgeProvider, today: Optiona
     summary["slid"] = sum(r.slid for r in results)
 
     # 3. Render only the sections that update daily
-    render_heart_md(db, judge, config, sections=["recent_7d", "recent_1m"])
-    summary["rendered"] = ["recent_7d", "recent_1m"]
+    summary["archived"] = sum(r.archived + r.merged for r in results)
+    db.export_limbic_jsonl(config.output.limbic_jsonl)
+    render_heart_md(db, judge, config, as_of=today, sections=["recent_7d", "recent_1m", "relationship"])
+    summary["rendered"] = ["recent_7d", "recent_1m", "relationship"]
 
     return summary
 
@@ -60,14 +62,16 @@ def run_weekly(config: Config, db: Database, judge: JudgeProvider, today: Option
     results = comp.run_weekly(today)
     summary["promoted"] = sum(r.promoted for r in results)
 
-    render_heart_md(db, judge, config, sections=["recent_2m", "relationship"])
-    summary["rendered"] = ["recent_2m", "relationship"]
+    summary["archived"] = sum(r.archived + r.merged for r in results)
+    db.export_limbic_jsonl(config.output.limbic_jsonl)
+    render_heart_md(db, judge, config, sections=["recent_1m", "recent_2m"])
+    summary["rendered"] = ["recent_1m", "recent_2m"]
 
     return summary
 
 
 def run_monthly(config: Config, db: Database, judge: JudgeProvider, today: Optional[str] = None) -> dict:
-    """Monthly job: deep compression + cleanup → full render."""
+    """Monthly job: archive expired entries and refresh affected sections."""
     today = today or str(_date.today())
     summary: dict = {"date": today, "promoted": 0, "deleted": 0, "rendered": []}
 
@@ -77,8 +81,10 @@ def run_monthly(config: Config, db: Database, judge: JudgeProvider, today: Optio
         summary["promoted"] += r.promoted
         summary["deleted"] += r.deleted
 
-    render_heart_md(db, judge, config, sections=["month_label", "early"])
-    summary["rendered"] = ["month_label", "early"]
+    summary["archived"] = sum(r.archived + r.merged for r in results)
+    db.export_limbic_jsonl(config.output.limbic_jsonl)
+    render_heart_md(db, judge, config, sections=["recent_2m", "month_label", "early"])
+    summary["rendered"] = ["recent_2m", "month_label", "early"]
 
     return summary
 

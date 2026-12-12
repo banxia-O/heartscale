@@ -95,6 +95,8 @@ class Database:
 
     def _init_schema(self, embedding_dim: int) -> None:
         self._conn.executescript(_DDL)
+        if not any(r[1] == "importance" for r in self._conn.execute("PRAGMA table_info(memories)")):
+            self._conn.execute("ALTER TABLE memories ADD COLUMN importance INTEGER CHECK(importance BETWEEN 1 AND 5)")
         if _HAS_VEC and sqlite_vec is not None:
             # Keep SQLite extension loading enabled only for the trusted
             # sqlite-vec load call, then fail closed again immediately.
@@ -124,17 +126,18 @@ class Database:
         self._conn.execute(
             """
             INSERT INTO memories
-                (id, date, layer, direction, flavor, intensity, summary,
+                (id, date, layer, direction, flavor, intensity, importance, summary,
                  linked_diary, linked_from, tier, refs, protected,
                  pending_review, final_score, compression_score,
                  created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
                 date=excluded.date,
                 layer=excluded.layer,
                 direction=excluded.direction,
                 flavor=excluded.flavor,
                 intensity=excluded.intensity,
+                importance=excluded.importance,
                 summary=excluded.summary,
                 linked_diary=excluded.linked_diary,
                 linked_from=excluded.linked_from,
@@ -149,7 +152,7 @@ class Database:
             (
                 m.id, m.date, m.layer, m.direction,
                 json.dumps(m.flavor, ensure_ascii=False),
-                m.intensity, m.summary,
+                m.intensity, m.importance, m.summary,
                 m.linked_diary, m.linked_from, m.tier,
                 m.refs, int(m.protected), int(m.pending_review),
                 m.final_score, m.compression_score,
@@ -265,7 +268,7 @@ class Database:
             """
             SELECT m.* FROM memories m
             JOIN triggers t ON t.memory_id = m.id
-            WHERE t.keyword = ?
+            WHERE t.keyword = ? AND m.layer != 'archive'
             """,
             (keyword.lower().strip(),),
         ).fetchall()
@@ -308,7 +311,7 @@ class Database:
 
     def export_limbic_jsonl(self, path: Path) -> int:
         """Write all active memories to limbic.jsonl. Returns count written."""
-        memories = self.get_all_memories()
+        memories = [m for m in self.get_all_memories() if m.layer not in {"archive", "permanent"}]
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             for m in memories:
@@ -344,6 +347,7 @@ def _row_to_memory(row: sqlite3.Row) -> Memory:
         direction=row["direction"],
         flavor=json.loads(row["flavor"]),
         intensity=row["intensity"],
+        importance=row["importance"],
         summary=row["summary"],
         linked_diary=row["linked_diary"],
         linked_from=row["linked_from"],

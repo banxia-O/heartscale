@@ -6,7 +6,7 @@ Flow:
   3. Parse JSON response into Memory objects
   4. Assign IDs, scores, layer=recent_7d, tier=L1
   5. Write to DB + export limbic.jsonl
-  6. Event fast-channel: intensity ≥ 4 → nudge relationship vector
+  6. Mood is evaluated from recent events at render time, not cumulative counters.
 """
 
 from __future__ import annotations
@@ -19,19 +19,12 @@ from typing import Optional
 
 from heartscale.config import Config
 from heartscale.db import Database
-from heartscale.models import Memory, RelationshipVector, _now
+from heartscale.models import Memory, VALID_DIRECTIONS, VALID_FLAVORS
 from heartscale.providers.base import JudgeProvider
 from heartscale.scoring import initial_scores
 
 # Max memories extracted per diary day (architecture spec: 1–7)
 _MAX_PER_DAY = 7
-
-# Allowed flavor values
-_VALID_FLAVORS = {
-    "attachment", "tenderness", "guilt", "anxiety",
-    "longing", "pride", "safe", "bittersweet", "conflict", "rupture",
-}
-
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -67,7 +60,7 @@ def extract_diary(
         mem_id = _generate_id(effective_date, idx, existing_ids)
         existing_ids.add(mem_id)
 
-        direction = _validate_direction(event.get("direction", "positive"))
+        direction = _validate_direction(event.get("direction", "neutral"))
         flavor = _validate_flavor(event.get("flavor", []))
         intensity = max(1, min(5, int(event.get("intensity", 3))))
         summary = str(event.get("summary", "")).strip()
@@ -96,12 +89,6 @@ def extract_diary(
         for kw in keywords:
             if kw.strip():
                 db.add_trigger(kw.strip(), mem_id)
-
-        # Event fast-channel: high-intensity events nudge relationship vector immediately
-        if mem.intensity >= 4:
-            rv = db.get_relationship_vector()
-            rv.apply_event_nudge(mem)
-            db.upsert_relationship_vector(rv)
 
         memories.append(mem)
 
@@ -148,36 +135,36 @@ def _generate_id(date_str: str, index: int, existing_ids: set[str]) -> str:
 
 _SYSTEM_ZH = """\
 你是一个情感备忘录助手。你的任务是阅读日记内容，识别其中有情感意义的事件。
-重点关注：人际连接、冲突、脆弱暴露、温暖陪伴、思念、依恋等情绪事件。
+兼顾探索、创造、关系与日常。按原文保留共存的感受和前后变化，不按正负配额筛选，不编造释怀或他人动机。
 将每条事件写成简单的记忆条目，每条说清楚三件事：什么时候、发生了什么、当时的感受。
-不渲染、不加内心戏。无关紧要的日常琐事（吃饭、天气、购物等）忽略，除非承载了明显的情绪意义。
+不渲染、不加内心戏。只看日记中我实际感受到什么，不给事件本身打分。日常小事里的细微感受也可以保留。
 
 输出格式：JSON 对象，包含 "events" 数组，每条事件包含以下字段：
 - summary: 一句话描述（纯自然语言，不带任何标签或数字）
-- direction: "positive" / "negative" / "mixed"
+- direction: "positive" / "negative" / "mixed" / "neutral"
 - flavor: 1-3 个情绪标签的数组，只能从以下选择：
-  attachment / tenderness / guilt / anxiety / longing / pride / safe / bittersweet / conflict / rupture
-- intensity: 整数 1-5（1=轻微，3=明显，5=极其重要）
+  """ + " / ".join(sorted(VALID_FLAVORS)) + """
+- intensity: 整数 1-5（1=轻微，3=明显，5=极强烈），只评当时感受
 - trigger_keywords: 2-4 个关键词的数组，将来提到这些词时应该想起这段记忆
 
 要求：
 - 每篇日记提取 1-7 条事件，没有情绪事件则返回空数组
-- 条数宁少勿多，只提取真正有情感重量的时刻
+- 没有情绪依据的事实不要提取，区分我的感受和他人的感受
 - summary 不能包含 intensity / direction / flavor 等元数据词语
 - 不能捏造事实"""
 
 _SYSTEM_EN = """\
 You are an emotional memo assistant. Read the diary entry and identify emotionally significant events.
-Focus on: interpersonal connection, conflict, vulnerability, warmth, longing, attachment.
+Include everyday, creative and relational events. Preserve coexisting feelings and changes; no sentiment quotas, invented closure or motives.
 Write each event as a plain memo entry covering three things: when it happened, what happened, and how it felt.
-No dramatization, no added subtext. Ignore mundane activities unless they carry clear emotional significance.
+No dramatization, no added subtext. Rate only my felt intensity, never the event itself. Include subtle everyday feelings and distinguish them from others’ feelings.
 
 Output format: JSON object with an "events" array. Each event must have:
 - summary: one sentence (natural language, no metadata tags or numbers)
-- direction: "positive" / "negative" / "mixed"
+- direction: "positive" / "negative" / "mixed" / "neutral"
 - flavor: array of 1-3 tags from:
-  attachment / tenderness / guilt / anxiety / longing / pride / safe / bittersweet / conflict / rupture
-- intensity: integer 1-5 (1=mild, 3=notable, 5=extremely significant)
+  """ + " / ".join(sorted(VALID_FLAVORS)) + """
+- intensity: integer 1-5 (1=mild, 3=notable, 5=extremely intense)
 - trigger_keywords: array of 2-4 keywords that should recall this memory when mentioned
 
 Rules:
@@ -220,10 +207,10 @@ def _call_judge(
 # ---------------------------------------------------------------------------
 
 def _validate_direction(val: str) -> str:
-    return val if val in ("positive", "negative", "mixed") else "positive"
+    return val if val in VALID_DIRECTIONS else "neutral"
 
 
 def _validate_flavor(val: object) -> list[str]:
     if not isinstance(val, list):
         return []
-    return [f for f in val if isinstance(f, str) and f in _VALID_FLAVORS]
+    return [f for f in val if isinstance(f, str) and f in VALID_FLAVORS]

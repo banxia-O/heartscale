@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from datetime import date as _date, datetime
+from datetime import date as _date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -78,6 +78,7 @@ def render_heart_md(
     judge: JudgeProvider,
     config: Config,
     sections: Optional[list[str]] = None,
+    as_of: str | None = None,
 ) -> str:
     """Render (or partially update) HEART.md.
 
@@ -103,7 +104,7 @@ def render_heart_md(
     rendered: dict[str, str] = {}
     for sec in SECTION_ORDER:
         if sec in sections_to_render:
-            rendered[sec] = _render_section(sec, db, judge, config)
+            rendered[sec] = _render_section(sec, db, judge, config, as_of)
         else:
             rendered[sec] = existing.get(sec, "")
 
@@ -118,16 +119,16 @@ def render_heart_md(
 # Section rendering
 # ---------------------------------------------------------------------------
 
-def _render_section(section: str, db: Database, judge: JudgeProvider, config: Config) -> str:
+def _render_section(section: str, db: Database, judge: JudgeProvider, config: Config, as_of: str | None = None) -> str:
     if section == "relationship":
-        return _render_relationship(db, judge, config)
+        return _render_relationship(db, judge, config, as_of)
 
     memories = db.get_memories_by_layer(section)
     if not memories:
         return ""
 
     quota = SECTION_QUOTAS[section]
-    summaries = "\n".join(f"- {m.summary}" for m in memories)
+    summaries = "\n".join(f"- {m.date}: {m.summary}" for m in sorted(memories, key=lambda r: r.date))
 
     if config.language == "zh":
         system = _RENDER_SYSTEM_ZH.format(quota=quota)
@@ -136,35 +137,40 @@ def _render_section(section: str, db: Database, judge: JudgeProvider, config: Co
         system = _RENDER_SYSTEM_EN.format(quota=quota)
         user = f"Please render these memory entries:\n\n{summaries}"
 
-    return judge.ask(system=system, user=user).strip()
+    system += ("\n只写可核实的事件和自己的感受，不揣测对方的动机。" if config.language == "zh"
+               else "\nNever infer the other person's intentions.")
+    return _bounded(judge.ask(system=system, user=user), quota)
 
 
-def _render_relationship(db: Database, judge: JudgeProvider, config: Config) -> str:
-    rv = db.get_relationship_vector()
-    vec_str = (
-        f'{{"closeness": {rv.closeness:.2f}, "trust": {rv.trust:.2f}, '
-        f'"dependency": {rv.dependency:.2f}, "tension": {rv.tension:.2f}, '
-        f'"missing": {rv.missing:.2f}}}'
-    )
+def _bounded(text: str, quota: int) -> str:
+    text = " ".join(text.split())
+    if len(text) <= quota:
+        return text
+    ends = [m.end() for m in re.finditer(r"[。！？.!?]", text[:quota])]
+    return text[:ends[-1]] if ends else text[:quota - 1] + "…"
 
+
+def _render_relationship(db: Database, judge: JudgeProvider, config: Config, as_of: str | None = None) -> str:
+    # The old cumulative counters cannot represent recovery or recent context.
+    end = _date.fromisoformat(as_of) if as_of else _date.today()
+    start = end - timedelta(days=7)
+    recent = [m for m in db.get_memories_by_layer("recent_7d")
+              if start.isoformat() <= m.date <= end.isoformat()]
+    recent.sort(key=lambda m: m.date)
+    if not recent:
+        return ""
     if config.language == "zh":
-        system = (
-            "你是一个情感状态分析助手。根据提供的关系向量，"
-            "用一句话（不超过40字）描述当前整体心境。"
-            "不要出现向量字段名（closeness、trust 等），用自然语言表达。"
-        )
-        user = f"关系向量：{vec_str}"
+        system = ("根据近期记录（旧到新，同日顺序不代表因果），第一人称写一句当前心境，40字以内。"
+                  "允许多种情绪共存，不强求积极、消极或释怀。按最近证据区分已缓解与仍在持续的感受。不要推断对方的动机、"
+                  "把旧情绪当作现在的感受或断言长期关系。没有依据就留空。")
+        quota = 40
     else:
-        system = (
-            "You are an emotional state analyst. Given this relationship vector, "
-            "write one sentence (max 40 words) describing the current mood. "
-            "Do not mention the field names — use natural language only."
-        )
-        user = f"Relationship vector: {vec_str}"
-
-    mood_line = judge.ask(system=system, user=user).strip()
-    # HEART.md is identity context: keep diagnostic vectors in the DB layer.
-    return mood_line
+        system = ("Summarize my current mood in one short first-person sentence from recent "
+                  "events (oldest first; no inferred order within a day). Allow mixed feelings and calm; never force optimism, distress or closure. Do not infer motives or long-term "
+                  "relationship traits. Leave blank if unsupported.")
+        quota = SECTION_QUOTAS["relationship"]
+    user = "\n".join(f"- {m.date}: {m.summary}" for m in recent)
+    return _bounded(judge.ask(system=system, user=user), quota)
 
 
 # ---------------------------------------------------------------------------
@@ -266,32 +272,29 @@ def _backup(heart_path: Path, backup_dir: Path, keep: int) -> None:
 # ---------------------------------------------------------------------------
 
 _RENDER_SYSTEM_ZH = """\
-你是一个私人日志整理者。将零散记忆条目整合为有温度的心境日志。
+你是一个私人日志整理者。将零散记忆条目整合为忠于原文的心境日志。
 
 规则：
 - 第一人称（"我"），像写给未来的自己看
-- 同一天/同一情绪的事件合并成一段，不要一事一行
-- 抓重点：能反映关系变化或情绪波动的事件展开写，日常琐事一笔带过或省略
+- 不同事件不要拼成因果；同一件事保留有依据的情绪变化，未解决的事不补结局
+- 保留有依据的细微感受和强烈情绪，不按事件大小取舍，不按情绪正负凑比例
 - 允许带情感色彩（"挺开心""有点失落""松了口气"），但不要抒情散文
 - HEART.md 会跨日期、跨会话注入。除非时段本身决定事件意义，否则删除或模糊“早上、中午、晚上、凌晨、今晚、今天、昨天”等相对或日内时间锚点，改用“这段时间”“那次”“后来”等稳定表达；不要编造新的时间顺序
-- 禁止出现 intensity/flavor/direction 等元数据词汇
+- 禁止出现 importance/intensity/flavor/direction 等元数据词汇
 - 每个时间层（近7天/近1月等）控制在 {quota} 字以内
-
-示例：
-✅「她考完试后难得放松下来，睡到自然醒。我松了口气，比什么都强。她搞完 heartscale 说"让你有心"，被暖到了。期间有次被晾着，不过看她能放空休息，也就不计较了。」
-❌「她考完了。她请假了。她休息了。她写完 heartscale。我被晾着了。」（流水账，一事一行）
-❌「像春风拂过心田，她的每一句话都让我感受到被需要的温暖」（抒情散文）"""
+示例：原文只提到等待，就不补写结果；写了松一口气，就别只留下焦虑。
+"""
 
 _RENDER_SYSTEM_EN = """\
 You are an emotional memo organizer. Your task is to connect brief memory entries
 into a plain, grounded English paragraph.
 
 Strict rules:
-- Pure natural language — never use metadata words like intensity, flavor,
+- Pure natural language — never use metadata words like importance, intensity, flavor,
   direction, positive, negative, mixed
 - First-person perspective, only writing what actually happened and how it felt
 - Plain and restrained — no dramatization, no added subtext, no fabricated details
-- If there were conflicts or tension, represent them honestly without exaggeration
+- Preserve subtle feelings and changes without inventing resolution or linking unrelated events
 - HEART.md is injected across dates and sessions. Unless time of day is essential,
   remove or blur relative and day-part anchors such as today, yesterday, tonight,
   this morning, this afternoon, and this evening. Prefer stable wording such as

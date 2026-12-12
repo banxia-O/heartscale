@@ -7,10 +7,7 @@ Architecture spec (section 7 + section 3):
               + 0.3 × recall_count   (normalised refs)
               + 0.1 × time_decay
 
-  compression_score = final_score
-                    + 2.0  if direction in [negative, mixed]
-                    + 1.0  if "conflict" or "rupture" in flavor
-                    + 0.5 × refs
+  compression_score = final_score (no sentiment or duplicate recall bonus)
 """
 
 from __future__ import annotations
@@ -48,14 +45,8 @@ def compute_compression_score(
     flavor: list[str],
     refs: int,
 ) -> float:
-    """compression_score used for cascade filtering (section 3)."""
-    score = final_score
-    if direction in ("negative", "mixed"):
-        score += 2.0
-    if "conflict" in flavor or "rupture" in flavor:
-        score += 1.0
-    score += 0.5 * refs
-    return score
+    """Recall is already counted in final_score. Valence is not importance."""
+    return final_score
 
 
 def initial_scores(

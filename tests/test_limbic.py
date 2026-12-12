@@ -49,6 +49,7 @@ def _mem(
     linked_from: str | None = None,
     final_score: float = 0.5,
     compression_score: float = 0.5,
+    summary: str | None = None,
 ) -> Memory:
     return Memory(
         id=mid,
@@ -57,7 +58,7 @@ def _mem(
         direction=direction,
         flavor=flavor or ["tenderness"],
         intensity=intensity,
-        summary=f"test memory {mid}",
+        summary=summary or f"test memory {mid}",
         tier=tier,
         refs=refs,
         protected=protected,
@@ -147,7 +148,7 @@ class TestCompress:
             score = float(i)  # higher index = higher score
             db.upsert_memory(_mem(
                 f"m{i:02d}", layer="recent_1m",
-                compression_score=score, final_score=score / 10,
+                compression_score=score, date_str=_dated(20 - i),
             ))
         result = comp._compress("recent_1m", TODAY, new_arrivals=5)
         remaining = db.get_memories_by_layer("recent_1m")
@@ -177,7 +178,7 @@ class TestCompress:
         cap = LAYER_CAPS["recent_1m"]
         for i in range(cap):
             db.upsert_memory(_mem(f"keep{i:02d}", layer="recent_1m",
-                                  compression_score=10.0))
+                                  intensity=5, refs=10, compression_score=10.0))
         # This entry would be eliminated but has refs≥3 and intensity≥3
         db.upsert_memory(_mem("borderline", layer="recent_1m",
                               refs=5, intensity=4, compression_score=0.0))
@@ -188,17 +189,17 @@ class TestCompress:
         assert m is not None
         assert m.pending_review is True
 
-    def test_low_refs_entry_deleted_when_eliminated(self, db, comp):
+    def test_low_refs_entry_archived_when_eliminated(self, db, comp):
         cap = LAYER_CAPS["recent_1m"]
         for i in range(cap):
             db.upsert_memory(_mem(f"keep{i:02d}", layer="recent_1m",
-                                  compression_score=10.0))
+                                  intensity=5, refs=10, compression_score=10.0))
         db.upsert_memory(_mem("goner", layer="recent_1m",
                               refs=0, intensity=1, compression_score=0.0))
 
         comp._compress("recent_1m", TODAY, new_arrivals=3)
 
-        assert db.get_memory("goner") is None
+        assert db.get_memory("goner").layer == "archive"
 
 
 # ---------------------------------------------------------------------------
@@ -209,10 +210,10 @@ class TestMergeSameSource:
     def test_merges_entries_with_same_linked_from(self, db, comp):
         db.upsert_memory(_mem("source", layer="recent_7d"))
         db.upsert_memory(_mem("dup1", layer="recent_1m",
-                              linked_from="source", intensity=3,
+                              linked_from="source", summary="duplicate", intensity=3,
                               flavor=["tenderness"]))
         db.upsert_memory(_mem("dup2", layer="recent_1m",
-                              linked_from="source", intensity=2,
+                              linked_from="source", summary="duplicate", intensity=2,
                               flavor=["safe"]))
 
         removed = comp._merge_same_source("recent_1m")
@@ -228,9 +229,9 @@ class TestMergeSameSource:
     def test_winner_has_highest_intensity(self, db, comp):
         db.upsert_memory(_mem("src"))
         db.upsert_memory(_mem("low", layer="recent_1m",
-                              linked_from="src", intensity=2))
+                              linked_from="src", summary="duplicate", intensity=2))
         db.upsert_memory(_mem("high", layer="recent_1m",
-                              linked_from="src", intensity=5))
+                              linked_from="src", summary="duplicate", intensity=5))
 
         comp._merge_same_source("recent_1m")
 
@@ -256,47 +257,19 @@ class TestMergeSameSource:
 
 
 # ---------------------------------------------------------------------------
-# Direction-flip bonus
-# ---------------------------------------------------------------------------
+# Scoring is independent of polarity and repeat count.
+@pytest.mark.parametrize("source", [None, "positive", "negative"])
+def test_repeat_compression_has_no_cumulative_bonus(db, comp, source):
+    if source:
+        db.upsert_memory(_mem("src", direction=source))
+    db.upsert_memory(_mem("child", layer="recent_1m", intensity=5,
+                          linked_from="src" if source else None, compression_score=9.5))
+    for i in range(3):
+        for j in range(16):
+            db.upsert_memory(_mem(f"{i}-{j}", layer="recent_1m", intensity=1))
+        comp._compress("recent_1m", TODAY, 16)
+        assert db.get_memory("child").compression_score == pytest.approx(0.5)
 
-class TestDirectionFlipBonus:
-    def test_flip_adds_three_to_score(self, db, comp):
-        # source = positive, child = negative → flip → +3
-        source = _mem("src", layer="recent_7d", direction="positive")
-        child = _mem("child", layer="recent_1m",
-                     direction="negative", linked_from="src",
-                     compression_score=1.0)
-        db.upsert_memory(source)
-        db.upsert_memory(child)
-
-        comp._apply_direction_flip_bonus([child])
-
-        updated = db.get_memory("child")
-        assert updated.compression_score == pytest.approx(4.0)
-
-    def test_same_direction_no_bonus(self, db, comp):
-        source = _mem("src", layer="recent_7d", direction="positive")
-        child = _mem("child", layer="recent_1m",
-                     direction="positive", linked_from="src",
-                     compression_score=1.0)
-        db.upsert_memory(source)
-        db.upsert_memory(child)
-
-        comp._apply_direction_flip_bonus([child])
-
-        updated = db.get_memory("child")
-        assert updated.compression_score == pytest.approx(1.0)
-
-    def test_no_linked_from_no_bonus(self, db, comp):
-        child = _mem("child", layer="recent_1m", compression_score=1.0)
-        db.upsert_memory(child)
-        comp._apply_direction_flip_bonus([child])
-        assert db.get_memory("child").compression_score == pytest.approx(1.0)
-
-
-# ---------------------------------------------------------------------------
-# Decay
-# ---------------------------------------------------------------------------
 
 class TestDecay:
     def test_decay_lowers_score_for_old_entry(self, db, comp):
@@ -372,10 +345,10 @@ class TestHandleExpired:
                  date_str=_dated(200))
         db.upsert_memory(m)
 
-        promoted, deleted = comp._handle_expired(TODAY)
+        promoted, archived = comp._handle_expired(TODAY)
 
         assert promoted == 1
-        assert deleted == 0
+        assert archived == 0
         updated = db.get_memory("prot_old")
         assert updated.layer == "permanent"
 
@@ -384,29 +357,29 @@ class TestHandleExpired:
                  date_str=_dated(200))
         db.upsert_memory(m)
 
-        promoted, deleted = comp._handle_expired(TODAY)
+        promoted, archived = comp._handle_expired(TODAY)
 
         assert promoted == 1
         assert db.get_memory("quality").layer == "permanent"
 
-    def test_deletes_low_quality_expired(self, db, comp):
+    def test_archives_low_quality_expired(self, db, comp):
         m = _mem("junk", layer="early", refs=0, intensity=1,
                  date_str=_dated(200))
         db.upsert_memory(m)
 
-        promoted, deleted = comp._handle_expired(TODAY)
+        promoted, archived = comp._handle_expired(TODAY)
 
-        assert deleted == 1
-        assert db.get_memory("junk") is None
+        assert archived == 1
+        assert db.get_memory("junk").layer == "archive"
 
     def test_does_not_touch_recent_early_entries(self, db, comp):
         m = _mem("recent_early", layer="early", date_str=_dated(100))
         db.upsert_memory(m)
 
-        promoted, deleted = comp._handle_expired(TODAY)
+        promoted, archived = comp._handle_expired(TODAY)
 
         assert promoted == 0
-        assert deleted == 0
+        assert archived == 0
         assert db.get_memory("recent_early") is not None
 
 
@@ -453,3 +426,58 @@ class TestRunMonthly:
 
         assert db.get_memory("old_2m").layer == "month_label"
         assert db.get_memory("old_ml").layer == "early"
+
+
+def test_protected_destination_and_archived_overflow(db, comp):
+    db.upsert_memory(_mem('saved', layer='recent_1m', linked_from='source', summary='duplicate', date_str=_dated(10), protected=True, intensity=1))
+    db.upsert_memory(_mem('incoming', date_str=_dated(10), linked_from='source', summary='duplicate', intensity=5))
+    comp.run_daily(TODAY)
+    assert db.get_memory('saved').protected
+    assert db.get_memory('incoming').layer == 'recent_1m'
+
+
+def test_direction_does_not_overrule_intensity(db, comp):
+    from heartscale.scoring import initial_scores
+    for i in range(16):
+        direction, strength = ('positive', 5) if i else ('mixed', 1)
+        fs, cs = initial_scores(strength, direction, [], _dated(9), TODAY)
+        db.upsert_memory(_mem(str(i), date_str=_dated(9), direction=direction,
+                              intensity=strength, final_score=fs, compression_score=cs))
+    comp.run_daily(TODAY)
+    assert {m.direction for m in db.get_memories_by_layer('recent_1m')} == {'positive'}
+    assert db.get_memory('0').layer == 'archive'
+
+
+def test_daily_reports_merged_archives(db, comp):
+    for i in (1, 2):
+        db.upsert_memory(_mem(str(i), date_str=_dated(9), linked_from="same", summary="duplicate", intensity=i))
+    result, = comp.run_daily(TODAY)
+    assert result.merged == 1
+    assert db.get_memory("1").layer == "archive"
+    assert db.get_memory("2").layer == "recent_1m"
+
+def test_rescore_ignores_importance(db, comp):
+    for direction in ("positive", "negative", "mixed", "neutral"):
+        m = _mem(direction, intensity=1, direction=direction)
+        m.importance = 5
+        db.upsert_memory(m)
+    flash = _mem("flash", intensity=5)
+    flash.importance = 1
+    db.upsert_memory(flash)
+    comp._apply_decay(TODAY)
+    scores = {m.compression_score for m in db.get_all_memories() if m.id != "flash"}
+    assert len(scores) == 1 and max(scores) < db.get_memory("flash").compression_score
+
+def test_distinct_phases_are_not_duplicates(db, comp):
+    for mid, feeling in [("a", "disappointment"), ("b", "relief"), ("c", "calm")]:
+        db.upsert_memory(_mem(mid, layer="recent_1m", linked_from="same", flavor=[feeling]))
+    assert comp._merge_same_source("recent_1m") == 0
+    assert len(db.get_memories_by_layer("recent_1m")) == 3
+
+def test_promotion_ignores_importance(db, comp):
+    for key, strength, importance in [("quiet", 1, 5), ("flash", 5, 1)]:
+        m = _mem(key, layer="early", date_str=_dated(50), intensity=strength, refs=5)
+        m.importance = importance
+        db.upsert_memory(m)
+    comp._check_l2_promotion(TODAY)
+    assert db.get_memory("flash").protected and not db.get_memory("quiet").protected

@@ -80,23 +80,23 @@ class TestScoring:
         # only ai_score = 1 → 0.4
         assert compute_final_score(1.0, 0.0, 0.0, 0.0) == pytest.approx(0.4)
 
-    def test_compression_score_negative_bonus(self):
+    def test_compression_score_negative_neutral(self):
         fs = compute_final_score(0.6, 0.0, 0.0, 1.0)
         cs_pos = compute_compression_score(fs, "positive", [], 0)
         cs_neg = compute_compression_score(fs, "negative", [], 0)
-        assert cs_neg - cs_pos == pytest.approx(2.0)
+        assert cs_neg == cs_pos
 
-    def test_compression_score_conflict_bonus(self):
+    def test_compression_score_conflict_neutral(self):
         fs = 0.5
         without = compute_compression_score(fs, "positive", ["tenderness"], 0)
         with_conflict = compute_compression_score(fs, "positive", ["conflict"], 0)
-        assert with_conflict - without == pytest.approx(1.0)
+        assert with_conflict == without
 
-    def test_compression_score_refs_bonus(self):
+    def test_compression_score_no_double_count_refs(self):
         fs = 0.5
         cs0 = compute_compression_score(fs, "positive", [], 0)
         cs4 = compute_compression_score(fs, "positive", [], 4)
-        assert cs4 - cs0 == pytest.approx(2.0)  # 0.5 × 4
+        assert cs4 == cs0
 
     def test_initial_scores_intensity_five_is_higher(self):
         fs5, cs5 = initial_scores(5, "positive", [], "2026-05-08", "2026-05-08")
@@ -129,8 +129,8 @@ class TestExtractHelpers:
             assert _validate_direction(d) == d
 
     def test_validate_direction_invalid_defaults(self):
-        assert _validate_direction("happy") == "positive"
-        assert _validate_direction("") == "positive"
+        assert _validate_direction("happy") == "neutral"
+        assert _validate_direction("") == "neutral"
 
     def test_validate_flavor_filters_unknown(self):
         result = _validate_flavor(["tenderness", "unknown_tag", "attachment"])
@@ -258,7 +258,7 @@ class TestExtractDiary:
         recalled = db.get_memories_by_keyword("熬夜")
         assert any(m.id == memories[0].id for m in recalled)
 
-    def test_high_intensity_nudges_relationship_vector(self, tmp_path, db, cfg):
+    def test_high_intensity_does_not_bias_lifetime_counters(self, tmp_path, db, cfg):
         diary = _sample_diary(tmp_path)
         judge = _make_judge([
             {"summary": "非常重要的一天", "direction": "positive",
@@ -268,7 +268,9 @@ class TestExtractDiary:
         rv_before = db.get_relationship_vector()
         extract_diary(diary, db, judge, cfg)
         rv_after = db.get_relationship_vector()
-        assert rv_after.closeness > rv_before.closeness  # nudged upward
+        assert rv_after.closeness == rv_before.closeness
+        assert rv_after.trust == rv_before.trust
+        assert rv_after.missing == rv_before.missing
 
     def test_low_intensity_does_not_nudge_vector(self, tmp_path, db, cfg):
         diary = _sample_diary(tmp_path)
@@ -310,3 +312,15 @@ class TestExtractDiary:
         fetched = db.get_memory(memories[0].id)
         assert fetched is not None
         assert fetched.summary == "should be in db"
+
+def test_extract_feeling_not_importance(db, cfg, tmp_path):
+    events = [dict(summary="安静的决定", direction="neutral", flavor=["calm"], intensity=1, importance=5),
+              dict(summary="一阵失落", direction="negative", flavor=["disappointment"], intensity=5, importance=1)]
+    quiet, sharp = extract_diary(_sample_diary(tmp_path), db, _make_judge(events), cfg)
+    stored = db.get_memory(quiet.id)
+    assert stored.direction == "neutral" and stored.flavor == ["calm"]
+    assert sharp.flavor == ["disappointment"]
+    assert stored.importance is None and sharp.importance is None
+    for lang in ("zh", "en"):
+        assert "importance" not in _build_prompt("2026-05-08", "x", lang)[0]
+    assert stored.compression_score < sharp.compression_score
