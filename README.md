@@ -216,8 +216,8 @@ heartscale scheduler
 也可以用系统 crontab：
 
 ```crontab
-# 每天 00:05 日更（次日凌晨，等日记在 23:59 写完后再启动，留 5 分钟缓冲）
-5 0 * * * cd /your/heartscale && heartscale extract && heartscale compress --daily && heartscale render --sections recent_7d,recent_1m
+# 独立运行示例（系统时区 Asia/Shanghai）；使用 Hermes 接入时勿重复配置
+10 0 * * * cd /your/heartscale && heartscale compress --daily
 
 # 每周日 深夜 周更
 0 0 * * 0 cd /your/heartscale && heartscale compress --weekly && heartscale render --sections recent_2m,relationship
@@ -235,7 +235,8 @@ heartscale scheduler
 | 文件 | 用途 |
 |------|------|
 | `pre-run.py` | 每小时 cron 决策脚本。根据时段、沉默时长、心境状态决定 SILENT（跳过 LLM）还是 SEND（注入 HEART.md 唤醒 LLM） |
-| `heartscale-daily.sh` | 每日 00:05 运行，串联 extract → compress → render |
+| `diary_bridge.py` | 00:01 为模型准备昨日完整自然日的白名单私聊 |
+| `heartscale-daily.sh` | 00:10 检查完成后调用原生每日处理 |
 | `diary-cron-prompt.md` | 日记生成 cron 的完整 prompt，定义写入规则、证据约束和输出格式 |
 
 完整说明见 [open-diary/README.md](open-diary/README.md)。
@@ -266,7 +267,7 @@ system_prompt = soul_md + "\n\n" + heart_md
 | `embedding.base_url` | 空 | 留空用官方 OpenAI；填地址接其他 API |
 | `embedding.dimension` | `1024` | 向量维度，与模型匹配 |
 | `judge.provider` | `openai` | LLM 判官，同上 |
-| `schedule.daily_time` | `00:05` | 每日运行时间（建议晚于日记写入时间，留 5 分钟缓冲）|
+| `schedule.daily_time` | `00:05` | 内置默认时间；Hermes 示例改用 00:10，勿重复调度|
 | `schedule.weekly_day` | `sunday` | 每周运行日 |
 
 完整说明见 `config.yaml.example`。

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # heartscale daily: native daily orchestration with safe env loading
-# Runs at 00:05 daily, after the diary writer has finished.
+# Schedule at 00:10 Asia/Shanghai. The optional bridge checks yesterday’s diary.
 
 set -euo pipefail
 
+if [[ -f "${HERMES_HOME:-$HOME/.hermes}/diary-bridge.json" ]]; then
+    exec python3 "$(dirname "$0")/diary_bridge.py" --daily
+fi
+
 HEARTSCALE="${HEARTSCALE_BIN:-/usr/local/bin/heartscale}"
 CONFIG="${HEARTSCALE_CONFIG:-/tmp/heartscale/config.yaml}"
-ENV_FILE="${HEARTSCALE_ENV_FILE:-/root/.hermes/.env}"
+ENV_FILE="${HEARTSCALE_ENV_FILE:-${HERMES_HOME:-$HOME/.hermes}/.env}"
 
 echo "[heartscale-daily] $(date -Iseconds) starting"
 
